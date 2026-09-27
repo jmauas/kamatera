@@ -60,6 +60,15 @@ const kfetch = async (path, { method = 'GET', body, timeoutMs = 30000 } = {}) =>
 
 const server = () => `/server/${process.env.SERVER_ID}`;
 
+/* ¿El servidor ya tiene ese valor? Se usa para no mandar un PUT innecesario a Kamatera
+   (y, en el apagado, para saber si hace falta esperar los 2 minutos). */
+const yaTiene = (tipo, valor, srv) => {
+  if (tipo === 'procesador') return String(srv?.cpu ?? '').toUpperCase() === valor;
+  if (tipo === 'ram') return Number(srv?.ram) === Number(valor);
+  if (tipo === 'disco') return Number(srv?.diskSizes?.[0]) === Number(valor);
+  return false;
+};
+
 export const statusServer = async () => {
   const srv = await kfetch(server());
   if (srv.errors) throw new Error(srv.errors[0].info);
@@ -80,9 +89,15 @@ export const pwr = (tipo) =>
    a los 60 s y entre la modificación de CPU y el apagado hay que esperar 2 minutos.
    El panel llama a cada paso por separado y espera entre ambos. */
 
-/** Paso 1: reduce la CPU. `cpuValue` ya validado (ej. "8T"). Devuelve { ok, mensaje }. */
+/** Paso 1: reduce la CPU, si hace falta. `cpuValue` ya validado (ej. "8T").
+    Antes de mandar el cambio consulta el estado real del servidor: si ya tiene esa CPU,
+    no manda nada y devuelve `sinCambios: true` (así el llamador sabe que no hace falta esperar). */
 export const apagadoPasoCpu = async (cpuValue) => {
   try {
+    const srv = await statusServer();
+    if (yaTiene('procesador', cpuValue, srv)) {
+      return { ok: true, mensaje: 'El servidor ya tenía esa configuración.', sinCambios: true };
+    }
     const data = await kfetch(`${server()}/cpu`, { method: 'PUT', body: { cpu: cpuValue } });
     return data.errors ? { ok: false, mensaje: data.errors[0].info } : { ok: true, mensaje: 'OK' };
   } catch (error) {
@@ -100,10 +115,15 @@ export const apagadoPasoPower = async () => {
   }
 }
 
-/** Cambia CPU, RAM o disco. El valor se valida acá también (defensa en profundidad). */
+/** Cambia CPU, RAM o disco. El valor se valida acá también (defensa en profundidad).
+    Antes de mandar el cambio consulta el estado real del servidor: si ya tiene ese valor,
+    no manda nada a Kamatera y devuelve `{ sinCambios: true }`. */
 export const modificar = async (tipo, valor) => {
   const check = validarCambio(tipo, valor);
   if (check.error) return { errors: [{ info: check.error }] };
+
+  const srv = await statusServer();
+  if (yaTiene(tipo, check.valor, srv)) return { sinCambios: true };
 
   switch (tipo) {
     case 'procesador':
@@ -112,7 +132,6 @@ export const modificar = async (tipo, valor) => {
       return kfetch(`${server()}/ram`, { method: 'PUT', body: { ram: check.valor } });
     case 'disco': {
       // El disco no se puede reducir: se bloquea antes de pedirlo.
-      const srv = await statusServer();
       const actual = Number(srv.diskSizes?.[0]);
       if (Number.isFinite(actual) && check.valor < actual) {
         return { errors: [{ info: `El disco no se puede reducir (actual: ${actual} GB).` }] };

@@ -405,20 +405,25 @@ async function accionApagar() {
   await ejecutar(async () => {
     const prog = abrirProgreso('Apagando el servidor', PASOS_APAGADO);
     try {
-      // 1. Reducir la CPU. Si falla se apaga igual (el registro guarda el motivo).
-      prog.set('cpu', 'activo', 'Enviando la orden a Kamatera…');
+      // 1. Reducir la CPU, si hace falta (se consulta el estado real antes de mandar nada).
+      prog.set('cpu', 'activo', 'Consultando la configuración actual…');
       let paso1;
       try {
         paso1 = await api('apagado-completo', { method: 'POST', body: { paso: 'cpu', cpu: $('procesadores').value } });
       } catch (error) {
         paso1 = { ok: false, mensaje: error.message };
       }
-      if (paso1.ok) prog.set('cpu', 'ok', 'CPU reducida.');
-      else prog.set('cpu', 'aviso', `No se pudo reducir (${paso1.mensaje}). Se apaga igual.`);
 
-      // 2. Espera entre la reducción de CPU y el apagado.
-      await esperar(ESPERA_APAGADO_MS, (seg) => prog.set('espera', 'activo', `Apagando en ${seg} s`));
-      prog.set('espera', 'ok', 'Listo.');
+      // 2. Espera entre la reducción de CPU y el apagado — se salta si ya tenía esa CPU.
+      if (paso1.sinCambios) {
+        prog.set('cpu', 'ok', 'La CPU ya estaba en ese valor.');
+        prog.set('espera', 'ok', 'No hace falta: no se cambió nada.');
+      } else {
+        if (paso1.ok) prog.set('cpu', 'ok', 'CPU reducida.');
+        else prog.set('cpu', 'aviso', `No se pudo reducir (${paso1.mensaje}). Se apaga igual.`);
+        await esperar(ESPERA_APAGADO_MS, (seg) => prog.set('espera', 'activo', `Apagando en ${seg} s`));
+        prog.set('espera', 'ok', 'Listo.');
+      }
 
       // 3. Orden de apagado.
       prog.set('orden', 'activo', 'Enviando la orden a Kamatera…');
@@ -513,7 +518,7 @@ async function aplicarCambio({ tipo, selectId, titulo, mensaje, confirmarTexto }
     const r = await api('modificar', { method: 'POST', body: { tipo, valor, nombre } });
     if (!r.ok) return toast(r.mensaje || 'No se pudo aplicar el cambio.', 'error');
     delete $(selectId).dataset.tocado;
-    toast('El cambio se envió al servidor.', 'ok');
+    toast(r.sinCambios ? 'El servidor ya tenía esa configuración.' : 'El cambio se envió al servidor.', 'ok');
   });
 }
 

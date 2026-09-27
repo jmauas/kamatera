@@ -35,7 +35,8 @@ export default async function handler(req, res) {
     for (const { tipo, valor, etiqueta } of pedidos) {
         try {
             const data = await modificar(tipo, valor);
-            if (!data.errors) partes.push(`${etiqueta}: OK`);
+            if (data.sinCambios) partes.push(`${etiqueta}: sin cambios`);
+            else if (!data.errors) partes.push(`${etiqueta}: OK`);
             else if (/already exists/i.test(data.errors[0].info)) partes.push(`${etiqueta}: sin cambios`);
             else { ok = false; partes.push(`${etiqueta}: ${data.errors[0].info}`); }
         } catch (error) {

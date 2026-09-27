@@ -5,7 +5,9 @@ import { validarCambio } from "../src/validacion.js";
 import { bodyDe, clientIp, soloMetodo } from "../src/util.js";
 
 /* POST /api/modificar   Body: { tipo: "procesador" | "ram" | "disco", valor, nombre }
-   Requiere la configuración desbloqueada. */
+   Requiere la configuración desbloqueada.
+   Antes de mandar el cambio se consulta el estado real del servidor: si ya tiene ese valor,
+   no se manda nada a Kamatera (ver src/controllers/kamatera.js -> modificar). */
 export default async function handler(req, res) {
     if (!soloMetodo(req, res, 'POST') || !requireAuth(req, res, { config: true })) return;
 
@@ -16,9 +18,12 @@ export default async function handler(req, res) {
     const evento = `${tipo} a ${check.valor}`;
     try {
         const data = await modificar(tipo, check.valor);
-        const mensaje = data.errors ? data.errors[0].info : 'OK';
+        const sinCambios = !!data.sinCambios;
+        const mensaje = sinCambios
+            ? 'El servidor ya tenía esa configuración.'
+            : (data.errors ? data.errors[0].info : 'OK');
         await registrar(evento, 0, 0, mensaje, nombre, clientIp(req));
-        res.status(200).json(data.errors ? { ok: false, mensaje } : { ok: true });
+        res.status(200).json({ ok: !data.errors, mensaje, sinCambios });
     } catch (error) {
         console.error('Error en /api/modificar:', error.message);
         await registrar(evento, 0, 0, `Error: ${error.message}`, nombre, clientIp(req));
