@@ -10,6 +10,7 @@ delete process.env.SUPABASE_URL; // el registro falla en silencio, no molesta
 
 const { default: apagado } = await import('../api/cron/apagado.js');
 const { default: configurar } = await import('../api/cron/configurar.js');
+const { default: encendido } = await import('../api/cron/encendido.js');
 
 /* Kamatera simulado: guarda las órdenes PUT que recibe. */
 let servidor;
@@ -117,4 +118,42 @@ test('configurar: parámetros inválidos o ausentes dan 400 y no tocan Kamatera'
         assert.equal(r.statusCode, 400, JSON.stringify(q));
     }
     assert.deepEqual(puts, []);
+});
+
+/* ---------- /api/cron/encendido ---------- */
+
+test('encendido sin token: 401 y no toca Kamatera', async () => {
+    const r = await llamar(encendido, {}, {});
+    assert.equal(r.statusCode, 401);
+    assert.deepEqual(puts, []);
+});
+
+test('encendido: con el servidor apagado lo enciende', async () => {
+    servidor.power = 'off';
+    const r = await llamar(encendido, {});
+    assert.equal(r.statusCode, 200);
+    assert.deepEqual(puts, [{ ruta: 'power', body: { power: 'on' } }]);
+});
+
+test('encendido: si ya estaba encendido responde 200 y no manda nada', async () => {
+    const r = await llamar(encendido, {});
+    assert.equal(r.statusCode, 200);
+    assert.equal(r.body.accion, 'nada');
+    assert.deepEqual(puts, []);
+});
+
+test('encendido: "already powered on" de Kamatera también es éxito', async () => {
+    servidor.power = 'off';
+    servidor.errores.power = 'Server is already powered on.';
+    const r = await llamar(encendido, {});
+    assert.equal(r.statusCode, 200);
+    assert.equal(r.body.accion, 'nada');
+});
+
+test('encendido: otro error de Kamatera responde 502', async () => {
+    servidor.power = 'off';
+    servidor.errores.power = 'Error interno';
+    const r = await llamar(encendido, {});
+    assert.equal(r.statusCode, 502);
+    assert.equal(r.body.ok, false);
 });
